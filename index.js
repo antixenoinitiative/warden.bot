@@ -66,6 +66,7 @@ const { REST } = require('@discordjs/rest')
 const { Routes } = require('discord-api-types/v10')
 const botFunc = require('./functions.js')
 const { createConsoleReporter, logConsoleStartupStatus } = require('./logging/consoleReporting')
+const { installProcessErrorHandlers } = require('./logging/processErrors')
 const cron = require('node-cron');
 const fs = require('fs');
 const path = require('path')
@@ -293,6 +294,16 @@ function mainOperation(){
 	// 	)
 	// })
 	  
+	installProcessErrorHandlers({
+		reporter: createConsoleReporter(botFunc.botIdent().activeBot.botName).forSubsystem('Process Errors'),
+		sendFatalAlert(description) {
+			if (!global.guild) return undefined
+			return botFunc.botLog(global.guild, new Discord.EmbedBuilder()
+				.setTitle('⛔ Fatal error experienced')
+				.setDescription(description), 2, 'error')
+		}
+	})
+
 	// Have the bot login
 	function checkENV(item) {
 		if (item) { return item}
@@ -302,15 +313,4 @@ function mainOperation(){
 		logConsoleStartupStatus(botFunc.botIdent().activeBot.botName, 'Initiating Login Process', '🕗')
 		bot.login(process.env.TOKEN)
 	}
-	// General error handling
-	process.on('uncaughtException', function (err) {
-		const dateTime = botFunc.generateDateTime();
-		console.log('[ERROR]'.red,`${dateTime} ⛔ Unhandled Exception:`,err.stack)
-		botFunc.botLog(guild,new Discord.EmbedBuilder()
-			.setTitle(`⛔ Fatal error experienced`)
-			.setDescription('```' + err.stack + '```')
-			,2
-			,'error'
-		)
-	})
 }
