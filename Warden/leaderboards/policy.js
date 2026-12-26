@@ -53,10 +53,16 @@ async function assertLeaderboardSubmissionAllowed(guildId, type) {
     return current;
 }
 
+async function isLeaderboardDisplayed(guildId, type) {
+    const current = await settings.get(guildId);
+    return current[type === 'speedrun' ? 'speedrunDisplayEnabled' : 'aceDisplayEnabled'] !== false;
+}
+
 module.exports = {
     assertLeaderboardMutationAllowed,
     assertLeaderboardSubmissionAllowed,
     isLeaderboardAvailabilityError,
+    isLeaderboardDisplayed,
     maintenanceError,
     getSubmissionChannelId,
     submissionChannelUnconfiguredError,

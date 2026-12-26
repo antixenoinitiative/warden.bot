@@ -1,6 +1,7 @@
 'use strict';
 
 const admin = require('./admin');
+const { isActionInteraction } = require('../../ux/interactions/router');
 const {
     getProfile,
     initializeGuild,
@@ -20,7 +21,7 @@ async function initializeLoggingSettings({ guild, guildId } = {}) {
 }
 
 async function handleInteraction(interaction) {
-    if (interaction.isButton?.()) return admin.handleComponent(interaction);
+    if (isActionInteraction(interaction)) return admin.handleComponent(interaction);
     if (interaction.isModalSubmit?.()) return admin.handleModal(interaction);
     return false;
 }

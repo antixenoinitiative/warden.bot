@@ -1,6 +1,7 @@
 'use strict';
 
 const Discord = require('discord.js');
+const { getChildComponents } = require('../components/budget');
 const {
     buildLoadingComponents,
     snapshotMessageComponents,
@@ -149,8 +150,7 @@ function createPagination({
                 const parsed = parseCustomId(component.custom_id);
                 if (parsed?.action === normalizedAction) return parsed.state;
             }
-            if (Array.isArray(component.components)) stack.push(...component.components);
-            if (component.accessory) stack.push(component.accessory);
+            stack.push(...getChildComponents(component));
         }
         return undefined;
     }

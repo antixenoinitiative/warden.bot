@@ -1,5 +1,9 @@
 'use strict';
 
+function isActionInteraction(interaction) {
+    return Boolean(interaction?.isButton?.() || interaction?.isMenuActionItem?.());
+}
+
 /**
  * @typedef {object} RoutedInteraction
  * @property {object} interaction
@@ -97,4 +101,5 @@ function createInteractionRouter({
 
 module.exports = {
     createInteractionRouter,
+    isActionInteraction,
 };

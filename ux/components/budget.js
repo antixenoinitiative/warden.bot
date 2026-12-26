@@ -4,6 +4,7 @@ const DISCORD_MESSAGE_LIMITS = Object.freeze({
     actionRowComponents: 5,
     actionRows: 5,
     attachments: 10,
+    collapsibleItems: 10,
     componentsV2: 40,
     customIdLength: 100,
     embeds: 10,
@@ -18,6 +19,16 @@ function serializeComponent(component) {
     return component?.toJSON?.() ?? component;
 }
 
+function getChildComponents(component) {
+    return [
+        ...(component?.components ?? []),
+        ...(component?.groups ?? []).flatMap((group) => group?.components ?? []),
+        ...(component?.items ?? []).flatMap((item) => item?.components ?? []),
+        component?.component,
+        component?.accessory,
+    ].filter(Boolean);
+}
+
 function countComponents(components = []) {
     const stack = [...components].map(serializeComponent);
     let count = 0;
@@ -25,9 +36,7 @@ function countComponents(components = []) {
         const component = stack.pop();
         if (!component || typeof component.type !== 'number') continue;
         count += 1;
-        if (Array.isArray(component.components)) stack.push(...component.components);
-        if (component.component) stack.push(component.component);
-        if (component.accessory) stack.push(component.accessory);
+        stack.push(...getChildComponents(component));
     }
     return count;
 }
@@ -112,5 +121,6 @@ module.exports = {
     assertEmbedBudget,
     countComponents,
     countEmbedCharacters,
+    getChildComponents,
     partitionBlocksByBudget,
 };

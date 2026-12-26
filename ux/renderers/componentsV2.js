@@ -18,6 +18,7 @@ const {
     buildSection,
     buildSeparator,
     buildTextDisplay,
+    buildThumbnail,
     resolveAccentColor,
 } = require('../components/primitives');
 const { getLayout } = require('../layouts');
@@ -64,7 +65,7 @@ function buildNoticeContainer(document) {
             document.message,
         ].filter(Boolean);
         if (document.thumbnailUrl) {
-            const thumbnail = new Discord.ThumbnailBuilder().setURL(document.thumbnailUrl);
+            const thumbnail = buildThumbnail({ url: document.thumbnailUrl, size: document.thumbnailSize });
             container.addSectionComponents(buildSection({ content: summary.slice(0, 3), accessory: thumbnail }));
             for (const remaining of summary.slice(3)) container.addTextDisplayComponents(buildTextDisplay(remaining));
         }
@@ -87,7 +88,7 @@ function buildUXPanelContainer(document, editorBlocks, paginationRow) {
     addArea(container, state, () => {
         const summary = [`# ${document.title}`, document.description].filter(Boolean);
         if (document.thumbnailUrl) {
-            const thumbnail = new Discord.ThumbnailBuilder().setURL(document.thumbnailUrl);
+            const thumbnail = buildThumbnail({ url: document.thumbnailUrl, size: document.thumbnailSize });
             container.addSectionComponents(buildSection({ content: summary.slice(0, 3), accessory: thumbnail }));
             for (const remaining of summary.slice(3)) {
                 container.addTextDisplayComponents(buildTextDisplay(remaining));
