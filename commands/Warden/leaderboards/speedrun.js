@@ -95,12 +95,16 @@ module.exports = {
 			if (previousEntry) {
 				const previousMilliseconds = Number(previousEntry.time) * 1000 + Number(previousEntry.milliseconds)
 				if (previousMilliseconds <= totalMilliseconds) {
+					const pending = Number(previousEntry.approval) === 0
+					const division = `**${args.shipclass.toUpperCase()}** **${args.variant.toUpperCase()}**`
 					const abortEmbed = new Discord.EmbedBuilder()
 						.setColor('#f20505')
 						.setTitle(`**Speedrun Submission Aborted**`)
-						.setDescription(`You have a previous entry of **${args.shipclass.toUpperCase()}** **${args.variant.toUpperCase()}** which is faster than or equal to this entry. Submission aborted.`)
+						.setDescription(pending
+							? `Your submission **#${previousEntry.id}** for ${division} is still waiting for staff approval and is faster than or equal to this entry. Submission aborted.\n\nIf that submission is wrong, ask staff to deny it, then submit again.`
+							: `You have a previous entry of ${division} which is faster than or equal to this entry. Submission aborted.`)
 						.addFields(
-							{ name: "Your Previous Entry:", value: `${previousEntry.time}.${String(previousEntry.milliseconds).padStart(3, '0')}`, inline: false },
+							{ name: pending ? "Your Pending Entry:" : "Your Previous Entry:", value: `${previousEntry.time}.${String(previousEntry.milliseconds).padStart(3, '0')}`, inline: false },
 							{ name: "Your Submitted Entry", value: "==============================================================", inline: false },
 							{ name: "Pilot", value: `<@${user}>`, inline: true },
 							{ name: "Ship", value: `${args.ship}`, inline: true },

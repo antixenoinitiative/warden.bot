@@ -148,6 +148,11 @@ async function listPendingSubmissions(type) {
     return (rows ?? []).map((row) => decodeRow(normalizedType, row));
 }
 
+function bySpeed(left, right) {
+    return (Number(left.time) * 1000 + Number(left.milliseconds))
+        - (Number(right.time) * 1000 + Number(right.milliseconds)) || left.id - right.id;
+}
+
 async function listSpeedrunBoard(variant, shipClass) {
     await initializeLeaderboards();
     const rows = await database.query(
@@ -155,9 +160,17 @@ async function listSpeedrunBoard(variant, shipClass) {
          WHERE variant_lookup = ? AND class_lookup = ? AND approval = 1`,
         [lookup('speedrun', 'variant', variant), lookup('speedrun', 'class', shipClass)],
     );
-    return (rows ?? []).map((row) => decodeRow('speedrun', row))
-        .sort((left, right) => (Number(left.time) * 1000 + Number(left.milliseconds))
-            - (Number(right.time) * 1000 + Number(right.milliseconds)) || left.id - right.id);
+    return (rows ?? []).map((row) => decodeRow('speedrun', row)).sort(bySpeed);
+}
+
+async function listUserSpeedruns(userId, variant, shipClass) {
+    await initializeLeaderboards();
+    const rows = await database.query(
+        `SELECT * FROM ${TABLES.speedrun}
+         WHERE user_lookup = ? AND variant_lookup = ? AND class_lookup = ? AND approval = 1`,
+        [lookup('speedrun', 'user', userId), lookup('speedrun', 'variant', variant), lookup('speedrun', 'class', shipClass)],
+    );
+    return (rows ?? []).map((row) => decodeRow('speedrun', row)).sort(bySpeed);
 }
 
 async function listAceBoard(shiptype, { limit = 10 } = {}) {
@@ -180,9 +193,7 @@ async function findSpeedrunBest(userId, variant, shipClass) {
          WHERE user_lookup = ? AND variant_lookup = ? AND class_lookup = ?`,
         [lookup('speedrun', 'user', userId), lookup('speedrun', 'variant', variant), lookup('speedrun', 'class', shipClass)],
     );
-    return (rows ?? []).map((row) => decodeRow('speedrun', row))
-        .sort((left, right) => (Number(left.time) * 1000 + Number(left.milliseconds))
-            - (Number(right.time) * 1000 + Number(right.milliseconds)) || left.id - right.id)[0];
+    return (rows ?? []).map((row) => decodeRow('speedrun', row)).sort(bySpeed)[0];
 }
 
 async function findAceApproved(userId) {
@@ -346,6 +357,7 @@ module.exports = {
     listAceBoard,
     listPendingSubmissions,
     listSpeedrunBoard,
+    listUserSpeedruns,
     loadSubmission,
     loadPendingSubmission,
     pendingError,
