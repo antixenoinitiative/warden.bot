@@ -74,6 +74,14 @@ function buildNoticeEmbeds(document) {
 
 function editorBlockToEmbeds(block, document) {
     if (block.kind === 'group') return block.blocks.flatMap((child) => editorBlockToEmbeds(child, document));
+    if (block.kind === 'collapsible') {
+        return block.items.flatMap((item) => [
+            applyColor(new Discord.EmbedBuilder().setTitle(truncateText(item.label, 256)), document.accentColor)
+                .setDescription(item.description ?? null),
+            ...item.blocks.flatMap((child) => editorBlockToEmbeds(child, document)),
+        ]);
+    }
+    if (block.kind === 'file') throw new Error('File blocks require a Components V2 message.');
     if (block.kind === 'actions' || block.kind === 'separator') return [];
     if (block.kind === 'gallery') {
         return block.items.map((item) => {
@@ -146,6 +154,7 @@ function collectActionRows(document) {
         ? document.editorBlocks.flatMap(function rows(block) {
             if (block.kind === 'actions') return block.rows;
             if (block.kind === 'group') return block.blocks.flatMap(rows);
+            if (block.kind === 'collapsible') return block.items.flatMap((item) => item.blocks.flatMap(rows));
             return [];
         })
         : [];
@@ -162,6 +171,9 @@ function renderLegacy(document, { existingFlags = 0 } = {}) {
     else throw new Error(`Unsupported legacy UX document: ${document.kind}`);
 
     const rows = collectActionRows(document);
+    if (rows.some((row) => row.toJSON().components.some(({ type }) => type === Discord.ComponentType.OverflowMenu))) {
+        throw new Error('Overflow menus require a Components V2 message.');
+    }
     if (rows.length > DISCORD_MESSAGE_LIMITS.actionRows) {
         throw new Error(`Legacy messages support at most ${DISCORD_MESSAGE_LIMITS.actionRows} action rows.`);
     }

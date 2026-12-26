@@ -136,9 +136,15 @@ async function buildSnapshot(guildId, request, revision) {
     const normalized = normalizeRequest(request);
     const speedrunBoards = normalized.full ? SPEEDRUN_BOARDS : normalized.speedrun;
     const aceBoards = normalized.full ? ACE_BOARDS : normalized.ace;
+    // Hidden boards are sent empty because the website keeps boards that are left out.
+    const { speedrunDisplayEnabled, aceDisplayEnabled } = await settings.get(guildId);
+    const disabledTypes = [
+        ...(speedrunDisplayEnabled === false ? ['speedrun'] : []),
+        ...(aceDisplayEnabled === false ? ['ace'] : []),
+    ];
     const boards = { speedrun: {}, ace: {} };
     for (const board of speedrunBoards) {
-        const rows = await listSpeedrunBoard(board.variant, board.shipClass);
+        const rows = speedrunDisplayEnabled === false ? [] : await listSpeedrunBoard(board.variant, board.shipClass);
         boards.speedrun[speedrunKey(board)] = {
             variant: board.variant,
             shipClass: board.shipClass,
@@ -146,7 +152,7 @@ async function buildSnapshot(guildId, request, revision) {
         };
     }
     for (const shiptype of aceBoards) {
-        const rows = await listAceBoard(shiptype, { limit: null });
+        const rows = aceDisplayEnabled === false ? [] : await listAceBoard(shiptype, { limit: null });
         boards.ace[shiptype] = {
             shiptype,
             entries: uniqueUsers(rows).slice(0, MAX_ENTRIES_PER_BOARD).map(publicAceEntry),
@@ -158,6 +164,8 @@ async function buildSnapshot(guildId, request, revision) {
         revision: Number(revision),
         generatedAt: new Date().toISOString(),
         scope: normalized.full ? 'full' : 'targeted',
+        // Left out when unused because plugin versions before 1.8.0 reject it.
+        ...(disabledTypes.length > 0 ? { disabledTypes } : {}),
         boards,
     };
 }

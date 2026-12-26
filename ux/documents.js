@@ -8,8 +8,11 @@ const DOCUMENT_KINDS = Object.freeze({
 
 const BLOCK_KINDS = Object.freeze({
     actions: 'actions',
+    collapsible: 'collapsible',
+    file: 'file',
     gallery: 'gallery',
     group: 'group',
+    heading: 'heading',
     separator: 'separator',
     section: 'section',
     text: 'text',
@@ -65,7 +68,21 @@ function normalizeMediaItems(items = []) {
     });
 }
 
-function normalizeEditorBlock(block) {
+function normalizeCollapsibleItem(item) {
+    const label = text(item?.label ?? item?.title);
+    if (!label) throw new Error('Every UX collapsible item requires a label.');
+    const blocks = [].concat(item.blocks ?? []).filter(Boolean)
+        .map((child) => normalizeEditorBlock(child, { insideCollapsible: true }));
+    if (blocks.length < 1) throw new Error('Every UX collapsible item requires at least one block.');
+    return {
+        label,
+        description: text(item.description) || undefined,
+        expanded: item.expanded === true,
+        blocks,
+    };
+}
+
+function normalizeEditorBlock(block, { insideCollapsible = false } = {}) {
     const kind = text(block?.kind);
     if (!Object.values(BLOCK_KINDS).includes(kind)) {
         throw new Error(`Unknown UX editor block kind: ${kind || '(missing)'}`);
@@ -80,7 +97,31 @@ function normalizeEditorBlock(block) {
         if (!Array.isArray(block.blocks) || block.blocks.length < 1) {
             throw new Error('UX group blocks require at least one child block.');
         }
-        return { kind, blocks: block.blocks.map(normalizeEditorBlock) };
+        return { kind, blocks: block.blocks.map((child) => normalizeEditorBlock(child, { insideCollapsible })) };
+    }
+    if (kind === BLOCK_KINDS.heading) {
+        const title = text(block.title);
+        const level = block.level ?? 2;
+        if (!title) throw new Error('UX heading blocks require a title.');
+        if (![1, 2, 3].includes(level)) throw new Error('UX heading levels must be 1, 2, or 3.');
+        const description = text(block.description);
+        return {
+            kind: BLOCK_KINDS.section,
+            content: [`${'#'.repeat(level)} ${title}${description ? `\n${description}` : ''}`],
+            accessory: block.accessory ? cloneComponent(block.accessory) : undefined,
+        };
+    }
+    if (kind === BLOCK_KINDS.collapsible) {
+        if (insideCollapsible) throw new Error('UX collapsibles cannot be nested.');
+        if (!Array.isArray(block.items) || block.items.length < 1) {
+            throw new Error('UX collapsible blocks require at least one item.');
+        }
+        return { kind, items: block.items.map(normalizeCollapsibleItem) };
+    }
+    if (kind === BLOCK_KINDS.file) {
+        const url = text(block.url ?? (block.name ? `attachment://${block.name}` : ''));
+        if (!url.startsWith('attachment://')) throw new Error('UX file blocks require an uploaded attachment.');
+        return { kind, url, spoiler: block.spoiler === true };
     }
     if (kind === BLOCK_KINDS.separator) {
         return {
@@ -126,6 +167,7 @@ function createNoticeDocument({
     files = [],
     footer,
     thumbnailUrl,
+    thumbnailSize,
     author,
     timestamp = false,
     ephemeral = false,
@@ -144,6 +186,7 @@ function createNoticeDocument({
         files: normalizeFiles(files),
         footer: text(footer) || undefined,
         thumbnailUrl: text(thumbnailUrl) || undefined,
+        thumbnailSize,
         author: author?.name ? {
             name: text(author.name),
             iconURL: text(author.iconURL ?? author.iconUrl) || undefined,
@@ -159,6 +202,7 @@ function createUXPanelDocument({
     description,
     accentColor,
     thumbnailUrl,
+    thumbnailSize,
     fields = [],
     editorBlocks = [],
     actions = [],
@@ -177,8 +221,9 @@ function createUXPanelDocument({
         title: normalizedTitle,
         description: text(description),
         thumbnailUrl: text(thumbnailUrl) || undefined,
+        thumbnailSize,
         fields: normalizeFields(fields),
-        editorBlocks: editorBlocks.filter(Boolean).map(normalizeEditorBlock),
+        editorBlocks: editorBlocks.filter(Boolean).map((block) => normalizeEditorBlock(block)),
         actions: normalizeActionRows(actions),
         navigationActions: normalizeActionRows(navigationActions),
         files: normalizeFiles(files),

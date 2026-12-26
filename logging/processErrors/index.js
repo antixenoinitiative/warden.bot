@@ -8,6 +8,7 @@ const TRANSIENT_TRANSPORT_CODES = new Set([
     'ECONNRESET',
     'ETIMEDOUT',
     'EAI_AGAIN',
+    'ENOTFOUND',
     'UND_ERR_CONNECT_TIMEOUT',
     'UND_ERR_SOCKET',
 ]);

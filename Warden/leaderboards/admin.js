@@ -4,8 +4,9 @@ const Discord = require('discord.js');
 const { getIdentityBrandColor } = require('../../functions');
 const { createUXPanelDocument } = require('../../ux/documents');
 const { renderComponentsV2 } = require('../../ux/renderers/componentsV2');
+const { buildOverflowMenu } = require('../../ux/components/primitives');
 const { createPanelSessionRegistry } = require('../../ux/interactions/sessions');
-const { createInteractionRouter } = require('../../ux/interactions/router');
+const { createInteractionRouter, isActionInteraction } = require('../../ux/interactions/router');
 const {
     acknowledgePanelInteraction,
     deferEphemeralReply,
@@ -24,20 +25,16 @@ const {
     assertUsableSubmissionChannel,
     SUBMISSION_CHANNEL_TYPES,
 } = require('./submissionChannels');
-const { requestWebsiteSync } = require('./websitePublisher');
+const { isWebsiteSyncConfigured, requestWebsiteSync } = require('./websitePublisher');
 const { reconcilePendingLeaderboardApprovals } = require('../../commands/Warden/leaderboards/staffApproval/reconciliation');
 
-const MODE_OPTIONS = Object.freeze([
-    { label: 'Open', value: 'open', description: 'Permit normal operation; submission-type settings still apply.' },
-    { label: 'Maintenance', value: 'maintenance', description: 'Pause submissions and Staff changes.' },
-]);
-const WEBSITE_OPTIONS = Object.freeze([
-    { label: 'Enabled', value: 'enabled', description: 'Publish approved board changes to the website.' },
-    { label: 'Disabled', value: 'disabled', description: 'Keep website publishing paused.' },
-]);
 const SUBMISSION_OPTIONS = Object.freeze([
     { label: 'Open', value: 'open', description: 'Accept new submissions from all users.' },
     { label: 'Halted', value: 'halted', description: 'Reject all new submissions of this type.' },
+]);
+const DISPLAY_OPTIONS = Object.freeze([
+    { label: 'On', value: 'on', description: 'Show these boards in /leaderboard and on the website.' },
+    { label: 'Off', value: 'off', description: 'Hide these boards in /leaderboard and empty them on the website.' },
 ]);
 const sessions = createPanelSessionRegistry({
     prefix: 'lB',
@@ -57,6 +54,35 @@ function editButton(session, action) {
         .setCustomId(session.build(action))
         .setLabel('Edit')
         .setStyle(Discord.ButtonStyle.Secondary);
+}
+
+function modeMenu(session, current) {
+    return buildOverflowMenu({
+        items: [
+            current.mode === 'maintenance'
+                ? { label: 'Open Mode', customId: session.build('setMode', 'open') }
+                : { label: 'Maintenance Mode', customId: session.build('setMode', 'maintenance'), danger: true },
+            { label: 'Refresh Approval Posts', customId: session.build('reconcilePosts') },
+        ],
+    });
+}
+
+function websiteMenu(session, current) {
+    return buildOverflowMenu({
+        items: [
+            current.websitePublishingEnabled
+                ? { label: 'Disable', customId: session.build('setWebsite', 'disabled'), danger: true }
+                : { label: 'Enable', customId: session.build('setWebsite', 'enabled') },
+            { label: 'Sync Website', customId: session.build('syncWebsite') },
+        ],
+    });
+}
+
+function submissionState(current, type) {
+    const submissions = current[`${type}SubmissionMode`] === 'halted' ? '🔴 **Halted**' : '🟢 **Open**';
+    const channelId = current[`${type}SubmissionChannelId`];
+    const display = current[`${type}DisplayEnabled`] === false ? '🔴 **Off**' : '🟢 **On**';
+    return `Submissions: ${submissions}\nDisplay: ${display}\nChannel: ${channelId ? `<#${channelId}>` : '**Not configured**'}`;
 }
 
 function formatUpdated(current, markSuccess = false) {
@@ -82,31 +108,16 @@ function renderPanel(current, ownerUserId, { markSuccess = false } = {}) {
             {
                 kind: 'section',
                 content: [
-                    `### Mode\n${current.mode === 'maintenance' ? 'Maintenance' : 'Open'}\n-# Maintenance pauses new submissions and Staff changes while keeping boards readable.`,
+                    `### Mode\n${current.mode === 'maintenance' ? '🛠️ **Maintenance**' : '🟢 **Open**'}\n-# Maintenance pauses new submissions and Staff changes while keeping boards readable.`,
                 ],
-                accessory: editButton(session, 'editMode'),
+                accessory: modeMenu(session, current),
             },
             {
                 kind: 'section',
                 content: [
-                    `### Website Publishing\n${current.websitePublishingEnabled ? 'Enabled' : 'Disabled'}\n-# Push approved public Leaderboard snapshots to the website plugin.`,
+                    `### Website Publishing\n${current.websitePublishingEnabled ? '🟢 **Enabled**' : '🔴 **Disabled**'}\n-# Push approved public Leaderboard snapshots to the website plugin.`,
                 ],
-                accessory: editButton(session, 'editWebsite'),
-            },
-            {
-                kind: 'actions',
-                rows: [
-                    new Discord.ActionRowBuilder().addComponents(
-                        new Discord.ButtonBuilder()
-                            .setCustomId(session.build('syncWebsite'))
-                            .setLabel('Sync Website')
-                            .setStyle(Discord.ButtonStyle.Primary),
-                        new Discord.ButtonBuilder()
-                            .setCustomId(session.build('reconcilePosts'))
-                            .setLabel('Refresh Approval Posts')
-                            .setStyle(Discord.ButtonStyle.Secondary),
-                    ),
-                ],
+                accessory: websiteMenu(session, current),
             },
             { kind: 'separator', divider: true, spacing: 'Large' },
             {
@@ -116,14 +127,14 @@ function renderPanel(current, ownerUserId, { markSuccess = false } = {}) {
             {
                 kind: 'section',
                 content: [
-                    `### Speedrun\nSubmissions: **${current.speedrunSubmissionMode === 'halted' ? 'Halted' : 'Open'}**\nChannel: ${current.speedrunSubmissionChannelId ? `<#${current.speedrunSubmissionChannelId}>` : '**Not configured**'}\n-# Completed \`/speedrun\` submissions are published in this channel.`,
+                    `### Speedrun\n${submissionState(current, 'speedrun')}\n-# Completed \`/speedrun\` submissions are published in this channel.`,
                 ],
                 accessory: editButton(session, 'editSpeedrunSubmissions'),
             },
             {
                 kind: 'section',
                 content: [
-                    `### Ace\nSubmissions: **${current.aceSubmissionMode === 'halted' ? 'Halted' : 'Open'}**\nChannel: ${current.aceSubmissionChannelId ? `<#${current.aceSubmissionChannelId}>` : '**Not configured**'}\n-# Completed \`/ace\` submissions are published in this channel; calculations remain available.`,
+                    `### Ace\n${submissionState(current, 'ace')}\n-# Completed \`/ace\` submissions are published in this channel; calculations remain available.`,
                 ],
                 accessory: editButton(session, 'editAceSubmissions'),
             },
@@ -132,38 +143,13 @@ function renderPanel(current, ownerUserId, { markSuccess = false } = {}) {
     return sanitizeMessageEditOptions(renderComponentsV2(document).payload);
 }
 
-function showModeModal(interaction, _parts, state) {
-    const current = state.settings;
-    const customId = state.panelSession.buildForm('saveMode', [], { revision: current.settingsRevision }, interaction.customId);
-    return interaction.showModal(buildModal(customId, 'Leaderboard Mode', buildModalStringSelectField({
-        label: 'Mode',
-        description: 'Maintenance pauses new submissions and Staff changes.',
-        customId: 'mode',
-        placeholder: 'Choose Leaderboard mode...',
-        options: MODE_OPTIONS,
-        selectedValues: [current.mode],
-    })));
-}
-
-function showWebsiteModal(interaction, _parts, state) {
-    const current = state.settings;
-    const customId = state.panelSession.buildForm('saveWebsite', [], { revision: current.settingsRevision }, interaction.customId);
-    return interaction.showModal(buildModal(customId, 'Website Publishing', buildModalStringSelectField({
-        label: 'Website Publishing',
-        description: 'Controls automatic approved-board and daily website pushes.',
-        customId: 'website',
-        placeholder: 'Choose website publishing...',
-        options: WEBSITE_OPTIONS,
-        selectedValues: [current.websitePublishingEnabled ? 'enabled' : 'disabled'],
-    })));
-}
-
 function showSubmissionModal(interaction, state, type) {
     const current = state.settings;
     const isSpeedrun = type === 'speedrun';
     const label = isSpeedrun ? 'Speedrun' : 'Ace';
     const modeKey = `${type}SubmissionMode`;
     const channelKey = `${type}SubmissionChannelId`;
+    const displayKey = `${type}DisplayEnabled`;
     const customId = state.panelSession.buildForm(
         isSpeedrun ? 'saveSpeedrunSubmissions' : 'saveAceSubmissions',
         [],
@@ -182,6 +168,14 @@ function showSubmissionModal(interaction, state, type) {
             placeholder: `Choose ${label} availability...`,
             options: SUBMISSION_OPTIONS,
             selectedValues: [current[modeKey]],
+        }),
+        buildModalStringSelectField({
+            label: 'Display',
+            description: `Controls whether ${label} boards are shown in /leaderboard and on the website.`,
+            customId: displayKey,
+            placeholder: `Choose ${label} display...`,
+            options: DISPLAY_OPTIONS,
+            selectedValues: [current[displayKey] === false ? 'off' : 'on'],
         }),
         buildModalChannelSelectField({
             label: 'Submission Channel',
@@ -207,30 +201,53 @@ async function replacePanel(interaction, current, state) {
     return interaction.editReply(renderPanel(current, interaction.user.id, { markSuccess: true }));
 }
 
-async function saveMode(interaction, _parts, state) {
-    const mode = getRequiredModalSingleSelect(interaction, 'mode', MODE_OPTIONS, 'mode');
-    const current = await settings.update(interaction.guildId, { mode }, state.baseline.revision, interaction.user.id);
+async function setMode(interaction, [mode], state) {
+    await interaction.deferUpdate();
+    const current = await settings.update(interaction.guildId, { mode }, state.settings.settingsRevision, interaction.user.id);
     return replacePanel(interaction, current, state);
 }
 
-async function saveWebsite(interaction, _parts, state) {
-    const selection = getRequiredModalSingleSelect(interaction, 'website', WEBSITE_OPTIONS, 'website publishing setting');
+async function setWebsite(interaction, [publishing], state) {
+    await interaction.deferUpdate();
     const current = await settings.update(
         interaction.guildId,
-        { websitePublishingEnabled: selection === 'enabled' },
-        state.baseline.revision,
+        { websitePublishingEnabled: publishing === 'enabled' },
+        state.settings.settingsRevision,
         interaction.user.id,
     );
     return replacePanel(interaction, current, state);
+}
+
+async function publishDisplayChange(guildId, label, displayEnabled) {
+    const saved = `${label} boards are now ${displayEnabled ? 'shown' : 'hidden'} in \`/leaderboard\``;
+    try {
+        if (!isWebsiteSyncConfigured()) return `✅ ${saved}. The website is not connected, so nothing was sent to it.`;
+        const result = await requestWebsiteSync(guildId, { full: true }, { reason: 'display changed' });
+        if (result.skipped === 'disabled') {
+            return `⚠️ ${saved}, but the website still shows its old boards because Website Publishing is disabled. Enable it, then use Sync Website.`;
+        }
+        if (result.skipped === 'blocked') {
+            return `⚠️ ${saved}, but website updates stopped after an earlier error. Use Sync Website to try again.`;
+        }
+        if (result.skipped) return `⚠️ ${saved}, but the website update is still pending (${result.skipped}).`;
+        return `✅ ${saved}, and the website was updated.`;
+    }
+    catch (error) {
+        return `⚠️ ${saved}, but the website could not be updated: ${error.message} Use Sync Website to try again.`;
+    }
 }
 
 async function saveSubmissionSettings(interaction, state, type) {
     const label = type === 'speedrun' ? 'Speedrun' : 'Ace';
     const modeKey = `${type}SubmissionMode`;
     const channelKey = `${type}SubmissionChannelId`;
+    const displayKey = `${type}DisplayEnabled`;
     const submissionMode = getRequiredModalSingleSelect(
         interaction, modeKey, SUBMISSION_OPTIONS, `${label} submission setting`,
     );
+    const displayEnabled = getRequiredModalSingleSelect(
+        interaction, displayKey, DISPLAY_OPTIONS, `${label} display setting`,
+    ) === 'on';
     const channel = getModalSelectedChannel(interaction, channelKey);
     assertUsableSubmissionChannel(channel, {
         guildId: interaction.guildId,
@@ -239,11 +256,17 @@ async function saveSubmissionSettings(interaction, state, type) {
     });
     const current = await settings.update(
         interaction.guildId,
-        { [modeKey]: submissionMode, [channelKey]: channel.id },
+        { [modeKey]: submissionMode, [channelKey]: channel.id, [displayKey]: displayEnabled },
         state.baseline.revision,
         interaction.user.id,
     );
-    return replacePanel(interaction, current, state);
+    const displayChanged = displayEnabled !== (state.settings[displayKey] !== false);
+    const websiteUpdate = displayChanged
+        ? publishDisplayChange(interaction.guildId, label, displayEnabled)
+        : undefined;
+    await replacePanel(interaction, current, state);
+    if (!displayChanged) return undefined;
+    return interaction.followUp({ content: await websiteUpdate, flags: Discord.MessageFlags.Ephemeral });
 }
 
 function saveSpeedrunSubmissions(interaction, _parts, state) {
@@ -290,14 +313,14 @@ async function respondError(interaction, message, acknowledgement) {
 const router = createInteractionRouter({
     parse: sessions.parse,
     componentActions: {
-        editMode: showModeModal,
+        setMode,
+        setWebsite,
         editSpeedrunSubmissions: showSpeedrunSubmissionsModal,
         editAceSubmissions: showAceSubmissionsModal,
-        editWebsite: showWebsiteModal,
         syncWebsite,
         reconcilePosts,
     },
-    modalActions: { saveMode, saveSpeedrunSubmissions, saveAceSubmissions, saveWebsite },
+    modalActions: { saveSpeedrunSubmissions, saveAceSubmissions },
     authorize: async ({ interaction, parsed }) => {
         if (String(interaction.user?.id) !== String(parsed.ownerUserId)) {
             await interaction.reply({ embeds: [errorEmbed('This panel belongs to another administrator.')], flags: Discord.MessageFlags.Ephemeral });
@@ -334,7 +357,7 @@ async function execute(interaction) {
 }
 
 function handleInteraction(interaction) {
-    if (interaction.isButton?.()) return router.handleComponent(interaction);
+    if (isActionInteraction(interaction)) return router.handleComponent(interaction);
     if (interaction.isModalSubmit?.()) return router.handleModal(interaction);
     return false;
 }

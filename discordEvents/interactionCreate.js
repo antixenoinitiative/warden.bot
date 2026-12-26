@@ -7,7 +7,6 @@ const config = require('../config.json')
 const Discord = require('discord.js')
 const { sendInitialInteractionResponse } = require('../ux/interactions/acknowledgement')
 const mttotCommand = require('../commands/Warden/math/mttot')
-const helpCommand = require('../commands/common/help')
 // const { default: test }
 
 const DISCORD_INITIAL_RESPONSE_WINDOW_MS = 3_000
@@ -24,9 +23,6 @@ const handleScheduledEventInteraction = isWarden
     : undefined
 const handleRanksInteraction = isWarden
     ? require('../commands/Warden/info/rankstats').handleInteraction
-    : undefined
-const handleHelpInteraction = helpCommand.supportsHelpIdentity(botIdent().activeBot.botName)
-    ? helpCommand.handleInteraction
     : undefined
 const handleMttotInteraction = mttotCommand.supportsMttotIdentity(botIdent().activeBot.botName)
     ? mttotCommand.handleInteraction
@@ -165,7 +161,6 @@ const exp = {
         if (handleScheduledEventInteraction && await handleScheduledEventInteraction(interaction)) return
         if (await handleLoggingSettingsInteraction(interaction)) return
         if (handleRanksInteraction && await handleRanksInteraction(interaction)) return
-        if (handleHelpInteraction && await handleHelpInteraction(interaction)) return
         if (handleMttotInteraction && await handleMttotInteraction(interaction)) return
 
         if (interaction.isModalSubmit()) {

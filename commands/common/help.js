@@ -8,22 +8,57 @@ const {
 } = require('../../functions');
 const { createUXPanelDocument } = require('../../ux/documents');
 const { renderComponentsV2 } = require('../../ux/renderers/componentsV2');
-const { createPanelSessionRegistry } = require('../../ux/interactions/sessions');
-const { createInteractionRouter } = require('../../ux/interactions/router');
-const {
-    deferEphemeralReply,
-    sanitizeMessageEditOptions,
-} = require('../../ux/interactions/acknowledgement');
+const { sanitizeMessageEditOptions } = require('../../ux/interactions/acknowledgement');
+
+// 4000 is the hard limit, closed sections count too
+const PANEL_TEXT_LIMIT = 3600;
 
 const HELP_PROFILES = Object.freeze({
     Warden: Object.freeze({
         communityName: 'Anti-Xeno Initiative',
         welcomeThumbnailUrl: 'https://antixenoinitiative.com/wp-content/uploads/2024/09/cropped-AXI_Logo_New2.png',
-        welcome: `We are an Elite: Dangerous community centered on Thargoid Combat (Anti-Xeno).
-We welcome everyone on our discord server looking to get into AX or simply hang out! https://discord.gg/antixenoinitiative.
+        welcome: `An Elite Dangerous community dedicated to protecting humanity from the Thargoid threat.
 
-Please make sure you checked our <#410089988852547614>. To get started you can visit our <#1054189571614711909> for useful information!`,
-        commandsDescription: 'Browse handy commands and resources for our community members!\nWe encourage the use of our <#426833664362414082> channel when exploring and trying out commands!',
+**New to Anti-Xeno (AX) combat?** Open the steps below to get going!`,
+        links: Object.freeze([
+            Object.freeze({ label: 'AX Academy', url: 'https://www.youtube.com/watch?v=70xUm6Jh5eg', emoji: '🎬' }),
+            Object.freeze({ label: 'Builds', url: 'https://wiki.antixenoinitiative.com/en/builds', emoji: '🚀' }),
+            Object.freeze({ label: 'Wiki', url: 'https://wiki.antixenoinitiative.com/', emoji: '📖' }),
+            Object.freeze({ label: 'Website', url: 'https://antixenoinitiative.com/', emoji: '🏠' }),
+        ]),
+        guide: Object.freeze({
+            title: 'AX Quickstart',
+            description: 'Reference <#1054189571614711909> for details on our community.',
+            steps: Object.freeze([
+                Object.freeze({
+                    label: '1. Learn the basics',
+                    description: 'Your first steps into AX combat',
+                    expanded: true,
+                    content: 'Watch the **AX Academy** video, or use {academy} to jump to a specific topic.\nThe [AXI Wiki](https://wiki.antixenoinitiative.com/) has written guides from your first Cyclops up to Hydras. Search it with {wiki}.',
+                }),
+                Object.freeze({
+                    label: '2. Get your ship ready',
+                    description: 'Recommended builds and engineering',
+                    content: 'Pick a ship from our [recommended builds](https://wiki.antixenoinitiative.com/en/builds), also available with {builds}.\nNot sure about your build? Ask in our training channels before you spend your credits and materials.',
+                }),
+                Object.freeze({
+                    label: '3. Find Thargoids',
+                    description: 'Where to go hunting',
+                    content: 'Look for **Non-Human Signal Sources** in the Pleiades, Coalsack and Witch Head Nebulae. Asterope in the Pleiades is a reliable place to start.\nSee {findingthargoids} for more locations.',
+                }),
+                Object.freeze({
+                    label: '4. Join the Private Group',
+                    description: 'Private group and squadron',
+                    content: 'Read our <#410089988852547614>.\nJoin the in-game **Anti-Xeno Initiative** private group with {pg}. Requests are approved automatically.\nLater on, you can also join our squadron: {squadron}',
+                }),
+                Object.freeze({
+                    label: '5. Earn your Ranks',
+                    description: 'Optional challenges, solo or in a wing',
+                    content: 'Track and Display your AX progression with some shiny Medals! Learn how they work with {ranks}, or see [all ranks and their requirements](https://antixenoinitiative.com/ranks/).',
+                }),
+            ]),
+        }),
+        commandsDescription: 'Please try out commands in <#426833664362414082>.',
         excludedCommandNames: Object.freeze([]),
         categories: Object.freeze([
             Object.freeze({
@@ -67,7 +102,7 @@ Please make sure you checked our <#410089988852547614>. To get started you can v
     GuardianAI: Object.freeze({
         communityName: 'Xeno Strike Force',
         welcome: 'We are an Elite: Dangerous community focused on cooperative wing-activities against Thargoids.',
-        commandsDescription: 'Browse handy commands and resources for our community members!\nWe encourage the use of our <#1173411628465799239> channel when exploring and trying out commands!',
+        commandsDescription: 'Please try out commands in <#1173411628465799239>.',
         excludedCommandNames: Object.freeze([
             'experience',
             'listrole',
@@ -108,16 +143,6 @@ Please make sure you checked our <#410089988852547614>. To get started you can v
     }),
 });
 
-const sessions = createPanelSessionRegistry({
-    prefix: 'hp',
-    label: 'Help',
-    maxEntries: 250,
-});
-
-function supportsHelpIdentity(botName) {
-    return Object.hasOwn(HELP_PROFILES, String(botName ?? ''));
-}
-
 function getHelpProfile() {
     const activeBot = botIdent().activeBot;
     const profile = HELP_PROFILES[activeBot?.botName];
@@ -146,6 +171,7 @@ function commandRoutes(command, { includeRoot = false } = {}) {
 
     if (!hasSubcommands) {
         return [{
+            commandId: command.id,
             commandName: command.name,
             description: command.description,
             route: command.name,
@@ -162,6 +188,7 @@ function commandRoutes(command, { includeRoot = false } = {}) {
     for (const option of options) {
         if (option.type === subcommandType) {
             routes.push({
+                commandId: command.id,
                 commandName: command.name,
                 description: option.description,
                 route: `${command.name} ${option.name}`,
@@ -171,6 +198,7 @@ function commandRoutes(command, { includeRoot = false } = {}) {
             for (const subcommand of option.options ?? []) {
                 if (subcommand.type !== subcommandType) continue;
                 routes.push({
+                    commandId: command.id,
                     commandName: command.name,
                     description: subcommand.description,
                     route: `${command.name} ${option.name} ${subcommand.name}`,
@@ -248,8 +276,25 @@ async function loadPublicCommandCatalog(interaction, profile) {
     });
 }
 
-function formatCommandList(routes) {
-    return routes.map((route) => `- \`/${route.route}\` — ${route.description}`).join('\n');
+function formatRoute(route) {
+    return route.commandId
+        ? Discord.chatInputApplicationCommandMention(route.route, route.commandId)
+        : `\`/${route.route}\``;
+}
+
+function formatCategory(routes, category, { describe }) {
+    const isRecommended = (entry) => category.recommendedRoutes.includes(entry.route);
+    const recommended = routes.filter(isRecommended)
+        .map((entry) => (describe ? `- ${formatRoute(entry)} ${entry.description}` : `- ${formatRoute(entry)}`));
+    const others = routes.filter((entry) => !isRecommended(entry)).map((entry) => `\`/${entry.route}\``);
+    if (others.length > 0) recommended.push(`${recommended.length > 0 ? 'More: ' : ''}${others.join(' ')}`);
+    return recommended.join('\n');
+}
+
+function formatGuideContent(content, catalog) {
+    return content.replace(/\{([^}]+)\}/gu, (_match, routeName) => (
+        formatRoute(getRoute(catalog, routeName) ?? { route: routeName })
+    ));
 }
 
 function getRoute(catalog, routeName) {
@@ -267,124 +312,98 @@ function getCategoryRoutes(catalog, category) {
     return sortCategoryRoutes(routes, category.recommendedRoutes);
 }
 
-function buildToggleButton(session, category, expanded) {
-    return new Discord.ButtonBuilder()
-        .setCustomId(session.buildState('toggle', [category.id], { categoryId: category.id }))
-        .setLabel(expanded ? 'Show Less' : 'Show More')
-        .setStyle(Discord.ButtonStyle.Secondary);
+function buildLinkRow(links) {
+    return new Discord.ActionRowBuilder().addComponents(...links.map(({ label, url, emoji }) => (
+        new Discord.ButtonBuilder().setStyle(Discord.ButtonStyle.Link).setLabel(label).setURL(url).setEmoji(emoji)
+    )));
 }
 
-function renderHelpPanel(state) {
-    const { catalog, expandedCategoryIds, profile, session } = state;
-    const editorBlocks = [{
-        kind: 'text',
-        content: `## Commands\n${profile.commandsDescription}`,
-    }];
-    for (const category of profile.categories) {
-        const routes = getCategoryRoutes(catalog, category);
-        if (routes.length < 1) continue;
-        const expanded = expandedCategoryIds.has(category.id);
-        const previewCount = category.recommendedRoutes.length;
-        editorBlocks.push({
-            kind: 'section',
-            content: [`### ${category.title}\n${formatCommandList(expanded ? routes : routes.slice(0, previewCount))}`],
-            accessory: routes.length > previewCount
-                ? buildToggleButton(session, category, expanded)
-                : undefined,
-        });
-    }
+function buildGuideBlocks(guide, catalog) {
+    if (!guide) return [];
+    return [
+        { kind: 'text', content: `## ${guide.title}\n${guide.description}` },
+        {
+            kind: 'collapsible',
+            items: guide.steps.map(({ content, ...step }) => ({
+                ...step,
+                blocks: [{ kind: 'text', content: formatGuideContent(content, catalog) }],
+            })),
+        },
+    ];
+}
 
+function buildCommandBlocks(profile, catalog, options) {
+    const items = profile.categories.flatMap((category) => {
+        const routes = getCategoryRoutes(catalog, category);
+        if (routes.length < 1) return [];
+        return [{
+            label: category.title,
+            description: `${routes.length} command${routes.length === 1 ? '' : 's'}`,
+            blocks: [{ kind: 'text', content: formatCategory(routes, category, options) }],
+        }];
+    });
+    if (items.length < 1) return [];
+    return [
+        { kind: 'text', content: `## Commands\n${profile.commandsDescription}` },
+        { kind: 'collapsible', items },
+    ];
+}
+
+function countBlockText(blocks) {
+    return blocks.reduce((total, block) => total
+        + (block.content?.length ?? 0)
+        + countBlockText((block.items ?? []).flatMap((item) => item.blocks)), 0);
+}
+
+function buildEditorBlocks(profile, catalog) {
+    const guide = buildGuideBlocks(profile.guide, catalog);
+    const detailed = [...guide, ...buildCommandBlocks(profile, catalog, { describe: true })];
+    if (profile.welcome.length + countBlockText(detailed) <= PANEL_TEXT_LIMIT) return detailed;
+    return [...guide, ...buildCommandBlocks(profile, catalog, { describe: false })];
+}
+
+function renderHelpPanel({ catalog, profile }) {
     const document = createUXPanelDocument({
         title: `Welcome to the ${profile.communityName}`,
         description: profile.welcome,
         accentColor: getIdentityBrandColor(),
         thumbnailUrl: profile.welcomeThumbnailUrl ?? getCommunityEmbedAuthor().iconURL,
-        editorBlocks,
-        ephemeral: true,
+        editorBlocks: buildEditorBlocks(profile, catalog),
+        actions: profile.links ? [buildLinkRow(profile.links)] : [],
+        ephemeral: false,
     });
     return sanitizeMessageEditOptions(renderComponentsV2(document).payload);
 }
 
-async function toggleCategory(interaction, _parts, state) {
-    const categoryId = state.categoryId;
-    const knownCategory = state.profile.categories.some((category) => category.id === categoryId);
-    if (!knownCategory) throw new Error('Unknown Help category.');
-    if (state.expandedCategoryIds.has(categoryId)) state.expandedCategoryIds.delete(categoryId);
-    else state.expandedCategoryIds.add(categoryId);
-    return interaction.update(renderHelpPanel(state));
-}
-
-async function respondPrivate(interaction, content) {
-    const payload = { content, flags: Discord.MessageFlags.Ephemeral };
-    if (interaction.deferred) return interaction.editReply(sanitizeMessageEditOptions(payload));
-    if (interaction.replied) return interaction.followUp(payload);
-    return interaction.reply(payload);
-}
-
-const router = createInteractionRouter({
-    parse: sessions.parse,
-    componentActions: { toggle: toggleCategory },
-    authorize: async ({ interaction, parsed }) => {
-        if (
-            String(interaction.user?.id) !== String(parsed.ownerUserId)
-            || String(interaction.guildId) !== String(parsed.guildId)
-        ) {
-            await respondPrivate(interaction, 'This Help panel belongs to another user or server.');
-            return false;
-        }
-        return true;
-    },
-    onExpired: ({ interaction }) => respondPrivate(interaction, 'This Help panel expired. Run `/help` again.'),
-    onComponentError: ({ interaction }) => respondPrivate(
-        interaction,
-        'The Help panel could not be updated. Run `/help` again.',
-    ),
-    onModalError: ({ interaction }) => respondPrivate(interaction, 'The Help panel action failed.'),
-});
-
 async function execute(interaction) {
-    await deferEphemeralReply(interaction);
+    await interaction.deferReply();
     try {
         const profile = getHelpProfile();
         const catalog = await loadPublicCommandCatalog(interaction, profile);
-        const state = {
-            catalog,
-            expandedCategoryIds: new Set(),
-            profile,
-        };
-        state.session = sessions.create({
-            guildId: interaction.guildId,
-            ownerUserId: interaction.user.id,
-            state,
-        });
-        return interaction.editReply(renderHelpPanel(state));
+        return await interaction.editReply(renderHelpPanel({ catalog, profile }));
     }
     catch (error) {
-        return interaction.editReply({
+        console.error('Help could not be displayed:', error);
+        await interaction.deleteReply();
+        return interaction.followUp({
             content: 'Help is unavailable right now. Please try again shortly.',
+            flags: Discord.MessageFlags.Ephemeral,
         });
     }
-}
-
-function handleInteraction(interaction) {
-    if (interaction.isButton?.()) return router.handleComponent(interaction);
-    return false;
 }
 
 module.exports = {
     data: new Discord.SlashCommandBuilder()
         .setName('help')
-        .setDescription('Browse commands and community information')
+        .setDescription('Get started with AX, learn about our community and browse commands')
         .setContexts(Discord.InteractionContextType.Guild),
     permissions: 0,
     registrationScope: 'global',
     supportedBotIdentities: Object.freeze(['Warden', 'GuardianAI']),
     execute,
-    handleInteraction,
     commandRoutes,
     getCategoryRoutes,
     loadPublicCommandCatalog,
     renderHelpPanel,
     sortCategoryRoutes,
-    supportsHelpIdentity,
 };

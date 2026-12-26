@@ -4,9 +4,10 @@ const Discord = require('discord.js');
 const { getIdentityBrandColor } = require('../../functions');
 const { createUXPanelDocument } = require('../../ux/documents');
 const { renderComponentsV2 } = require('../../ux/renderers/componentsV2');
+const { buildOverflowMenu } = require('../../ux/components/primitives');
 const { createPanelSessionRegistry } = require('../../ux/interactions/sessions');
 const { createPagination } = require('../../ux/interactions/pagination');
-const { createInteractionRouter } = require('../../ux/interactions/router');
+const { createInteractionRouter, isActionInteraction } = require('../../ux/interactions/router');
 const {
     acknowledgePanelInteraction,
     completePanelInteraction,
@@ -111,16 +112,14 @@ function buildPanel(events, guildId, ownerUserId, { syncPaused = false } = {}) {
         panelSession,
     });
     try {
-        const refreshRow = new Discord.ActionRowBuilder().addComponents(
-            new Discord.ButtonBuilder()
-                .setCustomId(panelSession.build('refresh'))
-                .setLabel('Refresh Events')
-                .setStyle(Discord.ButtonStyle.Primary),
-            new Discord.ButtonBuilder()
-                .setCustomId(panelSession.build(syncPaused ? 'enableSync' : 'pauseSync'))
-                .setLabel(syncPaused ? 'Enable Syncing' : 'Pause Syncing')
-                .setStyle(syncPaused ? Discord.ButtonStyle.Success : Discord.ButtonStyle.Danger),
-        );
+        const eventsMenu = buildOverflowMenu({
+            items: [
+                { label: 'Refresh', customId: panelSession.build('refresh') },
+                syncPaused
+                    ? { label: 'Enable Syncing', customId: panelSession.build('enableSync') }
+                    : { label: 'Pause Syncing', customId: panelSession.build('pauseSync'), danger: true },
+            ],
+        });
         const document = createUXPanelDocument({
             title: 'Scheduled Event Publishing',
             description: syncPaused
@@ -129,13 +128,11 @@ function buildPanel(events, guildId, ownerUserId, { syncPaused = false } = {}) {
             accentColor: getIdentityBrandColor('Warden'),
             ephemeral: true,
             editorBlocks: [
-                { kind: 'actions', rows: [refreshRow] },
-                { kind: 'separator', divider: true, spacing: 'Large' },
                 {
-                    kind: 'text',
-                    content: events.length === 0
-                        ? '## Discord Events\nNo current Discord Scheduled Events were found.'
-                        : '## Discord Events',
+                    kind: 'heading',
+                    title: 'Discord Events',
+                    description: events.length === 0 ? 'No current Discord Scheduled Events were found.' : undefined,
+                    accessory: eventsMenu,
                 },
                 ...events.map((event) => eventSection(panelSession, event, syncPaused)),
             ],
@@ -329,7 +326,7 @@ async function execute(interaction) {
 }
 
 function handleInteraction(interaction) {
-    if (interaction.isButton?.()) return router.handleComponent(interaction);
+    if (isActionInteraction(interaction)) return router.handleComponent(interaction);
     if (interaction.isModalSubmit?.()) return router.handleModal(interaction);
     return false;
 }

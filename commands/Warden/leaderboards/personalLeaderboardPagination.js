@@ -2,10 +2,10 @@
 
 const Discord = require('discord.js');
 const { createPanelSessionRegistry } = require('../../../ux/interactions/sessions');
-const { createInteractionRouter } = require('../../../ux/interactions/router');
-const { listSpeedrunBoard } = require('../../../Warden/db/leaderboards/repository');
+const { createInteractionRouter, isActionInteraction } = require('../../../ux/interactions/router');
+const { listUserSpeedruns } = require('../../../Warden/db/leaderboards/repository');
 const { createConsoleReporter } = require('../../../logging/consoleReporting');
-const { buildSpeedrunEmbed } = require('./leaderboardPresentation');
+const { editWithBoard, renderPersonalSpeedruns } = require('./leaderboardPresentation');
 
 const PAGE_SIZE = 10;
 const report = createConsoleReporter('Leaderboard').forSubsystem('Commands');
@@ -16,71 +16,45 @@ const sessions = createPanelSessionRegistry({
     maxEntries: 100,
 });
 
-function personalEntries(rows, ownerUserId) {
-    return rows
-        .map((entry, index) => ({ entry, divisionRank: index + 1 }))
-        .filter(({ entry }) => String(entry.user_id) === String(ownerUserId));
+function buildPageRow(session, page, pageCount) {
+    const button = (label, target, disabled) => new Discord.ButtonBuilder()
+        .setCustomId(session.buildState('page', [], { page: target }))
+        .setLabel(label)
+        .setStyle(Discord.ButtonStyle.Secondary)
+        .setDisabled(disabled);
+    return new Discord.ActionRowBuilder().addComponents(
+        button('Previous', page - 1, page === 0),
+        button(`Page ${page + 1}/${pageCount}`, page, true),
+        button('Next', page + 1, page === pageCount - 1),
+    );
 }
 
-function pagePayload(session, entries, page, variant, shipClass) {
+async function sendPage(interaction, { guildId, ownerUserId, variant, shipClass, page = 0, session }) {
+    const entries = await listUserSpeedruns(ownerUserId, variant, shipClass);
     const pageCount = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
     const pageIndex = Math.max(0, Math.min(Number(page) || 0, pageCount - 1));
-    const visible = entries.slice(pageIndex * PAGE_SIZE, (pageIndex + 1) * PAGE_SIZE);
-    if (visible.length === 0) {
-        return {
-            content: 'You have no approved speedrun submissions in that variant and ship class.',
-            embeds: [],
-            components: [],
-        };
-    }
-    const components = pageCount > 1
-        ? [new Discord.ActionRowBuilder().addComponents(
-            new Discord.ButtonBuilder()
-                .setCustomId(session.buildState('page', [], { page: pageIndex - 1 }))
-                .setLabel('Previous')
-                .setStyle(Discord.ButtonStyle.Secondary)
-                .setDisabled(pageIndex === 0),
-            new Discord.ButtonBuilder()
-                .setCustomId(session.buildState('page', [], { page: pageIndex }))
-                .setLabel(`Page ${pageIndex + 1}/${pageCount}`)
-                .setStyle(Discord.ButtonStyle.Secondary)
-                .setDisabled(true),
-            new Discord.ButtonBuilder()
-                .setCustomId(session.buildState('page', [], { page: pageIndex + 1 }))
-                .setLabel('Next')
-                .setStyle(Discord.ButtonStyle.Secondary)
-                .setDisabled(pageIndex === pageCount - 1),
-        )]
-        : [];
-    return {
-        content: 'Your approved Speedrun submissions in this division:',
-        embeds: visible.map(({ entry, divisionRank }) => (
-            buildSpeedrunEmbed(entry, divisionRank, variant, shipClass)
-        )),
-        components,
-    };
+    const startIndex = pageIndex * PAGE_SIZE;
+    const activeSession = pageCount > 1
+        ? session ?? sessions.create({ guildId, ownerUserId, state: { variant, shipClass } })
+        : undefined;
+    const actions = activeSession ? [buildPageRow(activeSession, pageIndex, pageCount)] : [];
+    return editWithBoard(interaction, (options) => renderPersonalSpeedruns(
+        entries.slice(startIndex, startIndex + PAGE_SIZE), variant, shipClass, { ...options, startIndex, actions },
+    ));
 }
 
-function createPersonalSpeedrunHistory({ guildId, ownerUserId, variant, shipClass, rows }) {
-    const entries = personalEntries(rows, ownerUserId);
-    if (entries.length <= PAGE_SIZE) {
-        return pagePayload(undefined, entries, 0, variant, shipClass);
-    }
-    const session = sessions.create({
-        guildId,
-        ownerUserId,
-        state: { variant: String(variant), shipClass: String(shipClass) },
+function showPersonalSpeedruns(interaction, { variant, shipClass }) {
+    return sendPage(interaction, {
+        guildId: interaction.guildId,
+        ownerUserId: interaction.user.id,
+        variant: String(variant),
+        shipClass: String(shipClass),
     });
-    return pagePayload(session, entries, 0, variant, shipClass);
 }
 
 async function showPage(interaction, _parts, state) {
     await interaction.deferUpdate();
-    const rows = await listSpeedrunBoard(state.variant, state.shipClass);
-    const entries = personalEntries(rows, state.ownerUserId);
-    return interaction.editReply(pagePayload(
-        state.panelSession, entries, state.page, state.variant, state.shipClass,
-    ));
+    return sendPage(interaction, { ...state, session: state.panelSession });
 }
 
 async function privateResponse(interaction, content) {
@@ -114,11 +88,11 @@ const router = createInteractionRouter({
 });
 
 function handleInteraction(interaction) {
-    if (!interaction.isButton?.()) return false;
+    if (!isActionInteraction(interaction)) return false;
     return router.handleComponent(interaction);
 }
 
 module.exports = {
-    createPersonalSpeedrunHistory,
     handleInteraction,
+    showPersonalSpeedruns,
 };
