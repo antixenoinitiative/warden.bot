@@ -1,8 +1,10 @@
 'use strict';
 
 const Discord = require('discord.js');
+const { resolveAccentColor } = require('./primitives');
 
 const DISCORD_ADMIN_UI_LIMITS = Object.freeze({
+    choiceOptions: 10,
     modalComponents: 5,
     customIdLength: 100,
     modalLabelLength: 45,
@@ -344,6 +346,107 @@ function getModalSelectedChannel(interaction, customId) {
     return interaction.fields.getSelectedChannels(customId, true)?.first();
 }
 
+function buildLabeledField({ label, description }) {
+    assertModalLabelSupport();
+    const modalLabel = new Discord.LabelBuilder().setLabel(truncateModalLabel(label));
+    if (description) {
+        modalLabel.setDescription(
+            String(description).slice(0, DISCORD_ADMIN_UI_LIMITS.textInputPlaceholderLength),
+        );
+    }
+    return modalLabel;
+}
+
+function buildModalColorPickerField({ label, description, customId, color, required = true }) {
+    assertCustomId(customId, 'Color picker');
+    const picker = new Discord.ColorPickerBuilder().setCustomId(customId).setRequired(required);
+    const defaultColor = resolveAccentColor(color);
+    if (defaultColor !== undefined) picker.setDefaultColor(defaultColor);
+    return buildLabeledField({ label, description }).setColorPickerComponent(picker);
+}
+
+function getModalColor(interaction, customId) {
+    return interaction.fields.getPickedColor(customId) ?? null;
+}
+
+function buildChoiceOptions(options, selectedValues) {
+    const selected = new Set([].concat(selectedValues ?? []).map(String));
+    return (options ?? []).map((option) => ({
+        label: truncateSelectText(option.label ?? option.value),
+        value: String(option.value),
+        ...(option.description ? { description: truncateSelectText(option.description) } : {}),
+        ...(selected.has(String(option.value)) ? { default: true } : {}),
+    }));
+}
+
+function buildModalRadioGroupField({ label, description, customId, options, selectedValue, required = true }) {
+    assertCustomId(customId, 'Radio group');
+    if (!Array.isArray(options) || options.length < 2 || options.length > DISCORD_ADMIN_UI_LIMITS.choiceOptions) {
+        throw new Error(`Discord radio groups require 2-${DISCORD_ADMIN_UI_LIMITS.choiceOptions} options.`);
+    }
+    return buildLabeledField({ label, description }).setRadioGroupComponent(
+        new Discord.RadioGroupBuilder()
+            .setCustomId(customId)
+            .setRequired(required)
+            .setOptions(buildChoiceOptions(options, selectedValue)),
+    );
+}
+
+function getModalRadioValue(interaction, customId) {
+    return interaction.fields.getRadioGroup(customId) ?? null;
+}
+
+function buildModalCheckboxGroupField({
+    label,
+    description,
+    customId,
+    options,
+    selectedValues = [],
+    required = true,
+    minValues = required ? 1 : 0,
+    maxValues = options?.length,
+}) {
+    assertCustomId(customId, 'Checkbox group');
+    if (!Array.isArray(options) || options.length < 1 || options.length > DISCORD_ADMIN_UI_LIMITS.choiceOptions) {
+        throw new Error(`Discord checkbox groups require 1-${DISCORD_ADMIN_UI_LIMITS.choiceOptions} options.`);
+    }
+    return buildLabeledField({ label, description }).setCheckboxGroupComponent(
+        new Discord.CheckboxGroupBuilder()
+            .setCustomId(customId)
+            .setRequired(required)
+            .setMinValues(minValues)
+            .setMaxValues(maxValues)
+            .setOptions(buildChoiceOptions(options, selectedValues)),
+    );
+}
+
+function getModalCheckboxValues(interaction, customId) {
+    return [...interaction.fields.getCheckboxGroup(customId)];
+}
+
+function buildModalFileUploadField({
+    label,
+    description,
+    customId,
+    fileTypes = [],
+    required = true,
+    minValues = required ? 1 : 0,
+    maxValues = 1,
+}) {
+    assertCustomId(customId, 'File upload');
+    const upload = new Discord.FileUploadBuilder()
+        .setCustomId(customId)
+        .setRequired(required)
+        .setMinValues(minValues)
+        .setMaxValues(maxValues);
+    if (fileTypes.length > 0) upload.setFileTypes(fileTypes);
+    return buildLabeledField({ label, description }).setFileUploadComponent(upload);
+}
+
+function getModalUploadedFiles(interaction, customId) {
+    return [...(interaction.fields.getUploadedFiles(customId)?.values() ?? [])];
+}
+
 function getAllowedOptionValues(options) {
     return new Set(options.map((option) => String(option.value)));
 }
@@ -382,7 +485,11 @@ module.exports = {
     buildExistingTextField,
     buildModal,
     buildModalCheckboxField,
+    buildModalCheckboxGroupField,
     buildModalChannelSelectField,
+    buildModalColorPickerField,
+    buildModalFileUploadField,
+    buildModalRadioGroupField,
     buildModalRoleSelectField,
     buildModalStringSelectField,
     buildModalTextLabel,
@@ -391,12 +498,16 @@ module.exports = {
     buildStringSelectComponent,
     getAllowedOptionValues,
     getModalCheckbox,
+    getModalCheckboxValues,
+    getModalColor,
+    getModalRadioValue,
     getModalSelectedChannel,
     getModalSelectedRole,
     getModalSelectedUser,
     getModalSelectValues,
     getModalSingleSelectValue,
     getModalTextInput,
+    getModalUploadedFiles,
     getRequiredModalSingleSelect,
     truncateSelectText,
 };

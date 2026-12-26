@@ -11,7 +11,7 @@ const {
     respondAfterAcknowledgement,
     sanitizeMessageEditOptions,
 } = require('../../../../ux/interactions/acknowledgement');
-const { createInteractionRouter } = require('../../../../ux/interactions/router');
+const { createInteractionRouter, isActionInteraction } = require('../../../../ux/interactions/router');
 const { createPanelSessionRegistry } = require('../../../../ux/interactions/sessions');
 const { renderComponentsV2 } = require('../../../../ux/renderers/componentsV2');
 const { buildApprovalMessage } = require('../leaderboardApprovalMessages');
@@ -480,7 +480,7 @@ function parseApprovalCustomId(customId) {
 }
 
 async function handleLeaderboardInteraction(interaction) {
-    const approvalAction = interaction.isButton?.() && parseApprovalCustomId(interaction.customId);
+    const approvalAction = isActionInteraction(interaction) && parseApprovalCustomId(interaction.customId);
     if (approvalAction) {
         if (approvalAction.action === 'edit') {
             await openEditor(interaction, approvalAction.leaderboard, approvalAction.submissionId);
@@ -498,7 +498,7 @@ async function handleLeaderboardInteraction(interaction) {
 
     if (!String(interaction.customId ?? '').startsWith('wLA:')) return false;
     if (interaction.isModalSubmit?.()) return interactionRouter.handleModal(interaction);
-    if (interaction.isButton?.()) return interactionRouter.handleComponent(interaction);
+    if (isActionInteraction(interaction)) return interactionRouter.handleComponent(interaction);
     return false;
 }
 

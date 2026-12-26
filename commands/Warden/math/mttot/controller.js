@@ -7,7 +7,7 @@ const { createUXPanelDocument } = require('../../../../ux/documents');
 const { buildLoadingComponents } = require('../../../../ux/components/state');
 const { renderComponentsV2 } = require('../../../../ux/renderers/componentsV2');
 const { createPanelSessionRegistry } = require('../../../../ux/interactions/sessions');
-const { createInteractionRouter } = require('../../../../ux/interactions/router');
+const { createInteractionRouter, isActionInteraction } = require('../../../../ux/interactions/router');
 const { createReusablePanelPublisher } = require('../../../../ux/interactions/reusablePublication');
 const {
     expectedInteractionError,
@@ -817,7 +817,7 @@ async function execute(interaction) {
 }
 
 function handleInteraction(interaction) {
-    if (interaction.isButton?.() || interaction.isStringSelectMenu?.()) return router.handleComponent(interaction);
+    if (isActionInteraction(interaction) || interaction.isStringSelectMenu?.()) return router.handleComponent(interaction);
     if (interaction.isModalSubmit?.()) return router.handleModal(interaction);
     return false;
 }
